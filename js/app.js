@@ -1,14 +1,14 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
-  createUserWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut
+  createUserWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signOut, updateProfile, deleteUser, reauthenticateWithCredential, EmailAuthProvider, reauthenticateWithPopup
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, collection, getDocs, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./firebaseConfig.js";
 
 const $ = (s) => document.querySelector(s);
 const content = $("#content");
-const pages = {home:"Trang chủ",assistant:"Trợ lý học tập",quiz:"Tạo câu hỏi",todo:"To-do",pomodoro:"Pomodoro",note:"Note",schedule:"Thời gian biểu"};
+const pages = {home:"Trang chủ",assistant:"Trợ lý học tập",quiz:"Tạo câu hỏi",todo:"To-do",pomodoro:"Pomodoro",note:"Note",schedule:"Thời gian biểu",account:"Tài khoản",settings:"Cài đặt"};
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 let current="home", user=null, auth=null, db=null, modal=null;
@@ -51,7 +51,13 @@ if (firebaseConfigured) {
   const app=initializeApp(firebaseConfig); auth=getAuth(app); db=getFirestore(app);
   onAuthStateChanged(auth, async (u)=>{ user=u; updateAuth(); if(user){await loadData();await loadChatHistory();}else{chatThreads=[];activeChatId=null;chat=[];} render(); });
 }
-function updateAuth(){ $("#authBtn").textContent=user?(user.displayName||user.email||"Tài khoản"):"Đăng nhập"; }
+function updateAuth(){
+ const button=$("#authBtn"),menu=$("#profileMenu");if(!button)return;
+ if(user){const label=user.displayName||user.email||"Tài khoản";
+ button.innerHTML=user.photoURL?'<img class="nav-avatar" src="'+esc(user.photoURL)+'" alt=""> <span class="profile-button-label">'+esc(label)+'</span>':'<span class="profile-avatar-mini">'+esc(label.charAt(0).toUpperCase())+'</span> <span class="profile-button-label">'+esc(label)+'</span>';
+ button.classList.remove("btn-primary");button.classList.add("btn-outline-secondary");button.setAttribute("data-bs-toggle","dropdown");menu?.classList.remove("d-none");
+ }else{button.textContent="Đăng nhập";button.classList.remove("btn-outline-secondary");button.classList.add("btn-primary");button.removeAttribute("data-bs-toggle");menu?.classList.add("d-none");}
+}
 function toast(s){ const el=$("#notice"); el.textContent=s; el.classList.remove("d-none"); setTimeout(()=>el.classList.add("d-none"),3000); }
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function renderMarkdown(source) {
@@ -206,7 +212,8 @@ document.addEventListener("click",e=>{const a=e.target.closest("[data-page]");if
 $("#sidebarToggle").onclick=()=>{$("#sidebar").classList.add("open");$("#backdrop").classList.add("show");};
 $("#sidebarClose").onclick=closeSidebar; $("#backdrop").onclick=closeSidebar;
 function openAuth(){if(!modal)modal=new bootstrap.Modal($("#authModal"));modal.show();}
-$("#authBtn").onclick=()=>{if(user){signOut(auth);}else openAuth();};
+$("#authBtn").onclick=()=>{if(!user)openAuth();};
+$("#menuSignOut").onclick=async()=>{if(user&&auth){await signOut(auth);current="home";render();toast("Đã đăng xuất.");}};
 
 $("#emailForm").onsubmit=async e=>{e.preventDefault();if(!auth){$("#authMessage").textContent="Hãy cấu hình Firebase trước.";return;}try{await signInWithEmailAndPassword(auth,$("#email").value.trim(),$("#password").value);modal.hide();}catch(x){$("#authMessage").textContent=x.message;}};
 $("#registerBtn").onclick=async()=>{if(!auth){$("#authMessage").textContent="Hãy cấu hình Firebase trước.";return;}try{await createUserWithEmailAndPassword(auth,$("#email").value.trim(),$("#password").value);modal.hide();}catch(x){$("#authMessage").textContent=x.message;}};
