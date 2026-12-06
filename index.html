@@ -22,7 +22,13 @@
             <a class="nav-link" href="#" data-page="schedule">Thời gian biểu</a>
         </nav>
         <button class="btn btn-outline-secondary me-2" id="themeToggle" type="button" aria-label="Bật giao diện tối" title="Bật giao diện tối">☾</button>
-        <button class="btn btn-primary btn-sm ms-auto me-2" id="authBtn">Đăng nhập</button>
+        <div class="dropdown ms-auto me-2" id="profileDropdown">
+<button class="btn btn-primary btn-sm dropdown-toggle" id="authBtn" type="button" data-bs-toggle="dropdown" aria-expanded="false">Đăng nhập</button>
+<ul class="dropdown-menu dropdown-menu-end profile-menu" id="profileMenu" aria-labelledby="authBtn">
+<li><a class="dropdown-item" href="#" data-page="account">👤 Tài khoản</a></li>
+<li><a class="dropdown-item" href="#" data-page="settings">⚙ Cài đặt</a></li>
+<li><hr class="dropdown-divider"></li><li><button class="dropdown-item text-danger" type="button" id="menuSignOut">↪ Đăng xuất</button></li>
+</ul></div>
         <button class="btn btn-outline-secondary" id="sidebarToggle" aria-label="Mở sidebar">☰</button>
     </div>
 </header>
