@@ -55,8 +55,8 @@ function updateAuth(){
  const button=$("#authBtn"),menu=$("#profileMenu");if(!button)return;
  if(user){const label=user.displayName||user.email||"Tài khoản";
  button.innerHTML=user.photoURL?'<img class="nav-avatar" src="'+esc(user.photoURL)+'" alt=""> <span class="profile-button-label">'+esc(label)+'</span>':'<span class="profile-avatar-mini">'+esc(label.charAt(0).toUpperCase())+'</span> <span class="profile-button-label">'+esc(label)+'</span>';
- button.classList.remove("btn-primary");button.classList.add("btn-outline-secondary");button.setAttribute("data-bs-toggle","dropdown");menu?.classList.remove("d-none");
- }else{button.textContent="Đăng nhập";button.classList.remove("btn-outline-secondary");button.classList.add("btn-primary");button.removeAttribute("data-bs-toggle");menu?.classList.add("d-none");}
+ button.classList.remove("btn-primary");button.classList.add("btn-outline-secondary","dropdown-toggle");button.setAttribute("data-bs-toggle","dropdown");menu?.classList.remove("d-none");
+ }else{button.textContent="Đăng nhập";button.classList.remove("btn-outline-secondary","dropdown-toggle");button.classList.add("btn-primary");button.removeAttribute("data-bs-toggle");menu?.classList.add("d-none");}
 }
 function toast(s){ const el=$("#notice"); el.textContent=s; el.classList.remove("d-none"); setTimeout(()=>el.classList.add("d-none"),3000); }
 function esc(s){ return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
