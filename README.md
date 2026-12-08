@@ -1,62 +1,75 @@
 # Scholar Lite
 
-Static HTML/CSS/JS app using Bootstrap, Firebase Authentication, Firestore, and Gemini 3.8 Flash through the Interactions API.
+Ứng dụng học tập dạng static HTML/CSS/JavaScript, sử dụng Firebase Authentication, Cloud Firestore và Gemini API thông qua Vercel Serverless Function.
 
-## Setup
+## Cấu hình
 
-1. Configure `js/firebaseConfig.js` with your Firebase Web App configuration. Do not put the Gemini API key in this file.
-2. In Firebase Authentication, enable Email/Password and Google providers. Add your deployed domain (and `localhost` for local development) to Authorized domains.
-3. Create a Firestore database and deploy rules restricting each user's data to their own UID. Example:
-   ```
-   match /users/{uid}/scholarLite/{document=**} {
-     allow read, write: if request.auth != null && request.auth.uid == uid;
-   }
-   ```
-4. Deploy this repository to Vercel. Vercel automatically serves `api/gemini.js` as the `/api/gemini` serverless endpoint.
-5. In Vercel Project Settings → Environment Variables, add `GEMINI_API_KEY` with your Gemini API key, then redeploy.
-6. Open the deployed website and test Study Assistant and Quiz Generator.
+1. Điền cấu hình Firebase Web App trong `js/firebaseConfig.js`.
+2. Trong Firebase Authentication, bật Email/Password và Google (nếu muốn đăng nhập Google).
+3. Thêm domain triển khai và `localhost` vào Authorized domains.
+4. Tạo Cloud Firestore Database.
+5. Đặt biến môi trường `GEMINI_API_KEY` trong Vercel Project Settings → Environment Variables. Không đưa Gemini API key vào mã frontend.
+6. Triển khai lên Vercel để sử dụng endpoint `/api/gemini`.
 
-## Timetable synchronization
+## Đồng bộ dữ liệu Firebase
 
-The weekly timetable is stored in the signed-in user's Firestore document at `users/{uid}/scholarLite/data`, in the `timetable` field. When a user signs in, the app loads that account's timetable; adding or deleting an activity saves the updated list. Existing browser-only timetable data is migrated when the account does not yet have a timetable. Signed-out users continue to use local browser storage.
+Khi đăng nhập, Scholar Lite tải dữ liệu theo UID và ghi vào:
 
-The Firestore rules in the Setup section must allow each authenticated user to read and write their own `users/{uid}/scholarLite/**` documents. The example recursive rule already covers the timetable field because it is stored in the existing `data` document.
+`users/{uid}/scholarLite/data`
 
-## Study Assistant chat history
+Các trường được đồng bộ trong tài liệu chính:
 
-Chat conversations are stored per signed-in user in the Firestore subcollection `users/{uid}/scholarLite/data/chats`. Users can create, switch between, and delete conversations. The latest 60 messages per conversation are retained in the saved record. Guests can chat for the current session, but their conversations are not synced or saved after leaving/reloading.
+- `tasks`: công việc To-do.
+- `notes` và `note`: danh sách ghi chú và dữ liệu tương thích phiên bản cũ.
+- `timetable`: thời gian biểu tuần.
+- `pomodoroDurations`: thời lượng tập trung, nghỉ ngắn và nghỉ dài.
+- `theme`: giao diện sáng/tối.
+- `quizHistory`: tối đa 10 bộ câu hỏi gần nhất.
+- `updatedAt`: thời điểm cập nhật gần nhất.
 
-## Markdown and LaTeX
+Lịch sử Trợ lý học tập nằm trong subcollection:
 
-Markdown is rendered in Study Assistant replies, generated quiz questions/options, and the live Note preview. LaTeX supports `$...# Scholar Lite
+`users/{uid}/scholarLite/data/chats/{chatId}`
 
-Static HTML/CSS/JS app using Bootstrap, Firebase Authentication, Firestore, and Gemini 3.8 Flash through the Interactions API.
+Mỗi cuộc trò chuyện lưu tiêu đề, tối đa 60 tin nhắn gần nhất và thời điểm cập nhật.
 
-## Setup
+### Firestore Security Rules
 
-1. Configure `js/firebaseConfig.js` with your Firebase Web App configuration. Do not put the Gemini API key in this file.
-2. In Firebase Authentication, enable Email/Password and Google providers. Add your deployed domain (and `localhost` for local development) to Authorized domains.
-3. Create a Firestore database and deploy rules restricting each user's data to their own UID. Example:
-   ```
-   match /users/{uid}/scholarLite/{document=**} {
-     allow read, write: if request.auth != null && request.auth.uid == uid;
-   }
-   ```
-4. Deploy this repository to Vercel. Vercel automatically serves `api/gemini.js` as the `/api/gemini` serverless endpoint.
-5. In Vercel Project Settings → Environment Variables, add `GEMINI_API_KEY` with your Gemini API key, then redeploy.
-6. Open the deployed website and test Study Assistant and Quiz Generator.
+Dùng quy tắc giới hạn người dùng chỉ đọc/ghi dữ liệu của chính UID của họ:
 
- or `\\(...\\)` for inline math and `$...$` or `\\[...\\]` for display math. The browser uses Marked, DOMPurify, and KaTeX from CDN.
+```javascript
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/scholarLite/{document=**} {
+      allow read, write: if request.auth != null
+                         && request.auth.uid == uid;
+    }
+  }
+}
+```
 
-## Pomodoro
-- Supports focus, short-break, and long-break modes.
-- Each duration can be customized from 1 to 180 minutes.
-- Preferences are saved in the browser using local storage.
+Không triển khai quy tắc cho phép mọi người đọc/ghi dữ liệu.
 
-## Local development
+## Cách đồng bộ hoạt động
 
-A static server such as `python -m http.server` only serves HTML/CSS/JS; it does not execute `api/gemini.js`. Use the Vercel development runtime (`vercel dev`) to test the full app locally.
+- Khi đăng nhập: tải dữ liệu từ Firestore vào ứng dụng.
+- Khi thay đổi To-do, Note, Thời gian biểu, thiết lập Pomodoro, giao diện hoặc tạo quiz: lưu thay đổi lên Firestore.
+- Khi mở lại ứng dụng hoặc đăng nhập trên thiết bị khác: tải dữ liệu theo tài khoản.
+- Lịch sử chat được lưu riêng theo từng cuộc trò chuyện.
+- Khi chưa đăng nhập: một số chức năng chỉ hoạt động trong phiên trình duyệt hiện tại; lịch Pomodoro và giao diện vẫn có bản lưu cục bộ.
 
-## Security
+## Gemini
 
-Gemini requests are sent through the server-side endpoint. Keep `GEMINI_API_KEY` only in server environment variables; never commit it or expose it in browser JavaScript. If a Gemini key was previously placed in a public file, revoke it and create a new one.
+Study Assistant và Quiz Generator gửi yêu cầu tới `/api/gemini`. Vercel Function sử dụng biến môi trường `GEMINI_API_KEY` để gọi Gemini Interactions API.
+
+## Kiểm tra sau triển khai
+
+1. Đăng nhập bằng tài khoản thử nghiệm.
+2. Tạo To-do, Note, hoạt động thời gian biểu và quiz.
+3. Đổi giao diện và thời lượng Pomodoro.
+4. Tải lại trang hoặc đăng nhập cùng tài khoản trên trình duyệt khác.
+5. Kiểm tra dữ liệu trong Firestore và xác nhận các mục trên được tải lại.
+6. Đăng xuất và đăng nhập tài khoản khác để xác nhận dữ liệu giữa các UID không bị trộn.
+
+Lưu ý: cập nhật mã nguồn không tự kiểm chứng quyền truy cập hoặc dữ liệu trong Firebase Console. Cần chạy các bước kiểm tra trên dự án Firebase thực tế.
