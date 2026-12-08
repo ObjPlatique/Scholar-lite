@@ -12,7 +12,7 @@ const pages = {home:"Trang chủ",assistant:"Trợ lý học tập",quiz:"Tạo 
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 let current="home", user=null, auth=null, db=null, modal=null;
-let tasks=[], note="", notes=[], activeNoteId=null, chat=[], chatThreads=[], activeChatId=null, quiz=null, answers={}, submitted=false, quizHistory=[];
+let tasks=[], note="", notes=[], activeNoteId=null, chat=[], chatThreads=[], activeChatId=null, quiz=null, answers={}, submitted=false, quizHistory=[], activeQuizId=null;
 const weekdayNames=["Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy","Chủ Nhật"];
 let timetable=[];
 try { const saved=JSON.parse(localStorage.getItem("scholar-lite-timetable")||"[]"); if(Array.isArray(saved)) timetable=saved; } catch {}
@@ -56,7 +56,7 @@ if (firebaseConfigured) {
   const app=initializeApp(firebaseConfig); auth=getAuth(app); db=getFirestore(app);
   onAuthStateChanged(auth, async (u)=>{
     user=u;
-    tasks=[];note="";notes=[];activeNoteId=null;quizHistory=[];timetable=[];
+    tasks=[];note="";notes=[];activeNoteId=null;quizHistory=[];activeQuizId=null;quiz=null;answers={};submitted=false;timetable=[];
     pomodoroDurations={...pomodoroDefaults};timerSeconds=pomodoroDurations[timerMode]*60;
     chatThreads=[];activeChatId=null;chat=[];
     updateAuth();
@@ -584,24 +584,43 @@ async function generateQuiz(){
   const raw=await callGemini(prompt,"Tạo câu hỏi ngắn, chính xác. Chỉ trả JSON hợp lệ, không markdown.",Math.min(2800,300+count*165));
   const clean=raw.replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();quiz=JSON.parse(clean);if(!Array.isArray(quiz.questions)||quiz.questions.length!==count)throw Error("Số câu trả về không đúng yêu cầu.");
   quiz.questions.forEach((q,i)=>{if(typeof q.question!=="string"||!Array.isArray(q.options)||q.options.length!==4||!Number.isInteger(q.answer)||q.answer<0||q.answer>3)throw Error("Câu "+(i+1)+" không hợp lệ.");});
-  const historyItem={id:globalThis.crypto?.randomUUID?.()||("quiz-"+Date.now()),title:quiz.title||subject,subject,topic,difficulty,createdAt:new Date().toISOString(),quiz};
-  quizHistory.unshift(historyItem);quizHistory=quizHistory.slice(0,10);
+  const historyItem={id:globalThis.crypto?.randomUUID?.()||("quiz-"+Date.now()),title:quiz.title||subject,subject,topic,difficulty,createdAt:new Date().toISOString(),quiz,answers:{},submitted:false};
+  activeQuizId=historyItem.id;
+  quizHistory.unshift(historyItem);quizHistory=quizHistory.slice(0,30);
   await saveData();
   answers={};submitted=false;renderQuiz();renderQuizHistory();
  }catch(e){err.textContent=e.message;}finally{btn.disabled=false;btn.textContent="Tạo quiz";}
 }
 function renderQuizHistory(){
- const list=$("#quizHistoryList");if(!list)return;
- list.innerHTML=quizHistory.length?quizHistory.map(item=>`<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top py-2"><div class="min-w-0"><strong class="d-block">${esc(item.title||item.subject||"Bộ câu hỏi")}</strong><small class="text-secondary">${esc(item.subject||"")} · ${esc(item.topic||"Kiến thức tổng hợp")} · ${esc(item.createdAt?new Date(item.createdAt).toLocaleString("vi-VN"):"")}</small></div><button class="btn btn-sm btn-outline-primary" data-load-quiz="${esc(item.id)}">Mở</button></div>`).join(""):'<p class="small text-secondary mb-0">Chưa có bộ câu hỏi đã lưu.</p>';
- list.querySelectorAll("[data-load-quiz]").forEach(button=>button.onclick=()=>{const item=quizHistory.find(entry=>entry.id===button.dataset.loadQuiz);if(!item?.quiz)return;quiz=item.quiz;answers={};submitted=false;renderQuiz();window.scrollTo({top:0,behavior:"smooth"});});
+  const list=$("#quizHistoryList");if(!list)return;
+  list.innerHTML=quizHistory.length?quizHistory.map(item=>`<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top py-2"><div class="min-w-0"><strong class="d-block">${esc(item.title||item.subject||"Bộ câu hỏi")}</strong><small class="text-secondary">${esc(item.subject||"")} · ${esc(item.topic||"Kiến thức tổng hợp")} · ${esc(item.createdAt?new Date(item.createdAt).toLocaleString("vi-VN"):"")} · ${item.submitted?`Đã làm (${Number(item.score)||0}/${item.quiz?.questions?.length||0})`:"Chưa làm"}</small></div><button class="btn btn-sm btn-outline-primary" data-load-quiz="${esc(item.id)}">Mở</button></div>`).join(""):'<p class="small text-secondary mb-0">Chưa có bộ câu hỏi đã lưu.</p>';
+  list.querySelectorAll("[data-load-quiz]").forEach(button=>button.onclick=()=>{
+    const item=quizHistory.find(entry=>entry.id===button.dataset.loadQuiz);
+    if(!item?.quiz)return;
+    quiz=item.quiz;activeQuizId=item.id;
+    answers=item.answers&&typeof item.answers==="object"?{...item.answers}:{};
+    submitted=Boolean(item.submitted);
+    renderQuiz();window.scrollTo({top:0,behavior:"smooth"});
+  });
 }
 function renderQuiz(){
- const area=$("#quizArea");if(!area||!quiz)return;
- area.innerHTML=`<div class="app-card"><h2 class="h5">${esc(quiz.title||"Bộ câu hỏi")}</h2>${quiz.questions.map((q,i)=>`<div class="border-top py-3"><div class="markdown-body mb-2"><strong>${i+1}.</strong>${renderMarkdown(q.question)}</div>${q.options.map((o,j)=>`<label class="d-block mb-2"><input type="radio" name="q${i}" value="${j}" ${answers[i]===j?"checked":""} ${submitted?"disabled":""}> <span class="markdown-body d-inline">${renderMarkdown(o)}</span> ${submitted&&j===q.answer?'<span class="text-success">✓ Đáp án</span>':""}</label>`).join("")}${submitted?'<p class="small text-secondary">'+esc(q.explanation||"")+'</p>':""}</div>`).join("")}<button class="btn btn-primary" id="submitQuiz" ${submitted?"disabled":""}>Nộp bài</button>${submitted?`<div class="alert alert-info mt-3">Điểm: ${quiz.questions.filter((q,i)=>answers[i]===q.answer).length}/${quiz.questions.length}</div><button class="btn btn-outline-primary" id="newQuiz">Tạo bộ khác</button>`:""}</div>`;
- renderMath(area);
- quiz.questions.forEach((q,i)=>area.querySelectorAll(`input[name="q${i}"]`).forEach(r=>r.onchange=()=>answers[i]=Number(r.value)));
- $("#submitQuiz").onclick=()=>{if(Object.keys(answers).length!==quiz.questions.length){toast("Hãy trả lời tất cả câu hỏi.");return;}submitted=true;renderQuiz();};
- if(submitted)$("#newQuiz").onclick=()=>{quiz=null;render();};
+  const area=$("#quizArea");if(!area||!quiz)return;
+  area.innerHTML=`<div class="app-card"><h2 class="h5">${esc(quiz.title||"Bộ câu hỏi")}</h2>${quiz.questions.map((q,i)=>`<div class="border-top py-3"><div class="markdown-body mb-2"><strong>${i+1}.</strong>${renderMarkdown(q.question)}</div>${q.options.map((o,j)=>`<label class="d-block mb-2"><input type="radio" name="q${i}" value="${j}" ${answers[i]===j?"checked":""} ${submitted?"disabled":""}> <span class="markdown-body d-inline">${renderMarkdown(o)}</span> ${submitted&&j===q.answer?'<span class="text-success">✓ Đáp án</span>':""}</label>`).join("")}${submitted?'<p class="small text-secondary">'+esc(q.explanation||"")+'</p>':""}</div>`).join("")}<button class="btn btn-primary" id="submitQuiz" ${submitted?"disabled":""}>Nộp bài</button>${submitted?`<div class="alert alert-info mt-3">Điểm: ${quiz.questions.filter((q,i)=>answers[i]===q.answer).length}/${quiz.questions.length}</div><button class="btn btn-outline-primary" id="newQuiz">Tạo bộ khác</button>`:""}</div>`;
+  renderMath(area);
+  quiz.questions.forEach((q,i)=>area.querySelectorAll(`input[name="q${i}"]`).forEach(r=>r.onchange=()=>{
+    answers[i]=Number(r.value);
+    const record=quizHistory.find(item=>item.id===activeQuizId);
+    if(record){record.answers={...answers};saveData();}
+  }));
+  $("#submitQuiz").onclick=async()=>{
+    if(Object.keys(answers).length!==quiz.questions.length){toast("Hãy trả lời tất cả câu hỏi.");return;}
+    submitted=true;
+    const record=quizHistory.find(item=>item.id===activeQuizId);
+    if(record){record.answers={...answers};record.submitted=true;record.score=quiz.questions.filter((q,i)=>answers[i]===q.answer).length;await saveData();renderQuizHistory();}
+    renderQuiz();
+  };
+  if(submitted)$("#newQuiz").onclick=()=>{quiz=null;answers={};submitted=false;activeQuizId=null;render();};
 }
+
 render();
 updateHomeClock();
