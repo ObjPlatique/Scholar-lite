@@ -54,7 +54,15 @@ $("#themeToggle").addEventListener("click", () => {
 const firebaseConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_");
 if (firebaseConfigured) {
   const app=initializeApp(firebaseConfig); auth=getAuth(app); db=getFirestore(app);
-  onAuthStateChanged(auth, async (u)=>{ user=u; updateAuth(); if(user){await loadData();await loadChatHistory();}else{chatThreads=[];activeChatId=null;chat=[];} render(); });
+  onAuthStateChanged(auth, async (u)=>{
+    user=u;
+    tasks=[];note="";notes=[];activeNoteId=null;quizHistory=[];timetable=[];
+    pomodoroDurations={...pomodoroDefaults};timerSeconds=pomodoroDurations[timerMode]*60;
+    chatThreads=[];activeChatId=null;chat=[];
+    updateAuth();
+    if(user){await loadData();await loadChatHistory();}
+    render();
+  });
 }
 function updateAuth(){
  const button=$("#authBtn"),menu=$("#profileMenu");if(!button)return;
@@ -82,12 +90,14 @@ async function loadData(){
   try {
     const snap=await getDoc(doc(db,"users",user.uid,"scholarLite","data"));
     let migrateLocalSchedule=false;
+    let migratePreferences=false;
     if(snap.exists()){
       const d=snap.data();
       tasks=Array.isArray(d.tasks)?d.tasks:[];
       note=d.note||"";
       quizHistory=Array.isArray(d.quizHistory)?d.quizHistory:[];
       if(d.theme==="dark"||d.theme==="light") setTheme(d.theme,false);
+      else migratePreferences=true;
       if(d.pomodoroDurations&&typeof d.pomodoroDurations==="object") {
         for(const key of Object.keys(pomodoroDefaults)) {
           const value=Number(d.pomodoroDurations[key]);
@@ -95,7 +105,7 @@ async function loadData(){
         }
         localStorage.setItem("scholar-lite-pomodoro",JSON.stringify(pomodoroDurations));
         timerSeconds=pomodoroDurations[timerMode]*60;
-      }
+      } else migratePreferences=true;
       if(Array.isArray(d.timetable)){
         timetable=d.timetable.filter(item=>item&&typeof item.title==="string"&&Number.isInteger(Number(item.day))&&Number(item.day)>=0&&Number(item.day)<=6&&/^([01]\d|2[0-3]):[0-5]\d$/.test(item.start)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(item.end)&&item.end>item.start)
           .map((item,index)=>({id:String(item.id||("event-"+index)),title:item.title.slice(0,80),day:Number(item.day),start:item.start,end:item.end}));
@@ -129,9 +139,9 @@ async function loadData(){
       } catch { timetable=[]; }
       migrateLocalSchedule=true;
     }
-    if(migrateLocalSchedule){
+    if(migrateLocalSchedule||migratePreferences){
       const saved=await saveData();
-      if(saved&&timetable.length) toast("Đã chuyển thời gian biểu cũ lên Firebase.");
+      if(saved&&migrateLocalSchedule&&timetable.length) toast("Đã chuyển thời gian biểu cũ lên Firebase.");
     }
   }
   catch(e){console.warn(e);toast("Không thể tải dữ liệu Firebase.");}
@@ -273,7 +283,7 @@ function render(){
          <div><label class="form-label" for="shortBreakMinutes">Nghỉ ngắn (phút)</label><input class="form-control" type="number" id="shortBreakMinutes" min="1" max="180" required value="${pomodoroDurations.shortBreak}"></div>
          <div><label class="form-label" for="longBreakMinutes">Nghỉ dài (phút)</label><input class="form-control" type="number" id="longBreakMinutes" min="1" max="180" required value="${pomodoroDurations.longBreak}"></div>
          <button class="btn btn-outline-primary" type="submit">Lưu thiết lập</button>
-         <p class="small text-secondary mb-0">Mỗi chế độ có thể đặt từ 1 đến 180 phút. Thiết lập được lưu trên trình duyệt này.</p>
+         <p class="small text-secondary mb-0">Mỗi chế độ có thể đặt từ 1 đến 180 phút. Khi đăng nhập, thiết lập được đồng bộ qua Firebase.</p>
        </form>
      </div></div>
    </div>`;
@@ -329,8 +339,8 @@ function render(){
   $("#settingsLight").onclick=()=>{setTheme("light");render();};
   $("#settingsDark").onclick=()=>{setTheme("dark");render();};
   $("#profileForm")?.addEventListener("submit",async e=>{e.preventDefault();if(!user)return;const displayName=$("#profileName").value.trim().slice(0,60),photoURL=$("#profilePhoto").value.trim();if(photoURL&&!photoURL.startsWith("https://")){toast("Ảnh đại diện phải dùng đường dẫn HTTPS.");return;}try{await updateProfile(user,{displayName,photoURL:photoURL||null});updateAuth();toast("Đã cập nhật hồ sơ.");render();}catch(error){toast("Không thể cập nhật hồ sơ: "+error.message);}});
-  $("#deleteAppData")?.addEventListener("click",async()=>{if(!user||!db)return;if(!confirm("Xóa toàn bộ công việc, ghi chú, thời gian biểu, lịch sử chat, quiz và thiết lập của tài khoản này? Thao tác không thể hoàn tác."))return;try{const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));tasks=[];note="";notes=[];quizHistory=[];pomodoroDurations={...pomodoroDefaults};activeNoteId=null;timetable=[];chat=[];chatThreads=[];activeChatId=null;["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));render();toast("Đã xóa dữ liệu Scholar Lite.");}catch(error){toast("Không thể xóa hết dữ liệu: "+error.message);}});
-  $("#deleteAccount")?.addEventListener("click",async()=>{if(!user||!auth||!db)return;if(!confirm("Bạn chắc chắn muốn xóa vĩnh viễn tài khoản Firebase cùng toàn bộ dữ liệu Scholar Lite?"))return;try{const providers=(user.providerData||[]).map(p=>p.providerId);if(providers.includes("password")){const password=prompt("Nhập mật khẩu hiện tại để xác thực lại:");if(password===null)return;if(!password){toast("Bạn chưa nhập mật khẩu.");return;}await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,password));}else if(providers.includes("google.com")){await reauthenticateWithPopup(user,new GoogleAuthProvider());}else{toast("Nhà cung cấp đăng nhập này chưa hỗ trợ xác thực lại tự động.");return;}const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));await deleteUser(user);["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));tasks=[];note="";notes=[];timetable=[];chat=[];chatThreads=[];activeChatId=null;current="home";render();toast("Tài khoản đã được xóa.");}catch(error){console.warn(error);toast(error.code==="auth/requires-recent-login"?"Cần đăng nhập lại rồi thử xóa tài khoản.":"Không thể xóa tài khoản: "+error.message);}});
+  $("#deleteAppData")?.addEventListener("click",async()=>{if(!user||!db)return;if(!confirm("Xóa toàn bộ công việc, ghi chú, thời gian biểu, lịch sử chat, quiz và thiết lập của tài khoản này? Thao tác không thể hoàn tác."))return;try{const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));tasks=[];note="";notes=[];quizHistory=[];pomodoroDurations={...pomodoroDefaults};localStorage.setItem("scholar-lite-pomodoro",JSON.stringify(pomodoroDurations));activeNoteId=null;timetable=[];chat=[];chatThreads=[];activeChatId=null;["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));render();toast("Đã xóa dữ liệu Scholar Lite.");}catch(error){toast("Không thể xóa hết dữ liệu: "+error.message);}});
+  $("#deleteAccount")?.addEventListener("click",async()=>{if(!user||!auth||!db)return;if(!confirm("Bạn chắc chắn muốn xóa vĩnh viễn tài khoản Firebase cùng toàn bộ dữ liệu Scholar Lite?"))return;try{const providers=(user.providerData||[]).map(p=>p.providerId);if(providers.includes("password")){const password=prompt("Nhập mật khẩu hiện tại để xác thực lại:");if(password===null)return;if(!password){toast("Bạn chưa nhập mật khẩu.");return;}await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,password));}else if(providers.includes("google.com")){await reauthenticateWithPopup(user,new GoogleAuthProvider());}else{toast("Nhà cung cấp đăng nhập này chưa hỗ trợ xác thực lại tự động.");return;}const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));await deleteUser(user);["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));tasks=[];note="";notes=[];quizHistory=[];pomodoroDurations={...pomodoroDefaults};localStorage.setItem("scholar-lite-pomodoro",JSON.stringify(pomodoroDurations));timetable=[];chat=[];chatThreads=[];activeChatId=null;current="home";render();toast("Tài khoản đã được xóa.");}catch(error){console.warn(error);toast(error.code==="auth/requires-recent-login"?"Cần đăng nhập lại rồi thử xóa tài khoản.":"Không thể xóa tài khoản: "+error.message);}});
  }
  if(current==="assistant"){
    updateChatHistoryList();
@@ -391,7 +401,7 @@ function render(){
      $("#timerDisplay").textContent=formatTime(timerSeconds);
      $("#timerStart").textContent="Bắt đầu";
    };
-   $("#pomodoroSettings").onsubmit=e=>{
+   $("#pomodoroSettings").onsubmit=async e=>{
      e.preventDefault();
      const next={
        focus:Number($("#focusMinutes").value),
