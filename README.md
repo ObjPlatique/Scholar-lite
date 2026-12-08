@@ -73,3 +73,20 @@ Study Assistant và Quiz Generator gửi yêu cầu tới `/api/gemini`. Vercel 
 6. Đăng xuất và đăng nhập tài khoản khác để xác nhận dữ liệu giữa các UID không bị trộn.
 
 Lưu ý: cập nhật mã nguồn không tự kiểm chứng quyền truy cập hoặc dữ liệu trong Firebase Console. Cần chạy các bước kiểm tra trên dự án Firebase thực tế.
+
+
+## Firebase data synchronization
+
+When a user is signed in, Scholar Lite stores app data under `users/{uid}/scholarLite/data`. Each account reads and writes only its own document:
+
+- **To-do:** task list, completion status, category, priority, and due dates.
+- **Notes:** all notes, their content, and update timestamps.
+- **Timetable:** weekly activities; existing browser-only timetable data is migrated if it is not owned by another account.
+- **Quiz Generator:** up to 30 generated quiz sets, saved answers, submission status, and scores. Selecting a saved quiz restores its previous attempt.
+- **Pomodoro:** focus, short-break, and long-break durations. The live countdown itself is temporary and is not restored after a reload.
+- **Appearance:** light/dark theme preference.
+- **Study Assistant:** conversations are stored in `users/{uid}/scholarLite/data/chats`.
+
+The Account page reads profile information from Firebase Authentication. Profile edits are saved with Firebase Auth's `updateProfile` operation.
+
+Guests can continue using the app, but their data is not synchronized across devices. Sign in with the same Firebase account on another device to load that account's saved data. The Firebase configuration in `js/firebaseConfig.js` must point to the intended project, and Firestore rules must enforce per-user UID access as shown above.
