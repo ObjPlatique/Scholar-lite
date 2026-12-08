@@ -12,7 +12,7 @@ const pages = {home:"Trang chủ",assistant:"Trợ lý học tập",quiz:"Tạo 
 const GEMINI_MODEL = "gemini-3.8-flash";
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 let current="home", user=null, auth=null, db=null, modal=null;
-let tasks=[], note="", notes=[], activeNoteId=null, chat=[], chatThreads=[], activeChatId=null, quiz=null, answers={}, submitted=false;
+let tasks=[], note="", notes=[], activeNoteId=null, chat=[], chatThreads=[], activeChatId=null, quiz=null, answers={}, submitted=false, quizHistory=[];
 const weekdayNames=["Thứ Hai","Thứ Ba","Thứ Tư","Thứ Năm","Thứ Sáu","Thứ Bảy","Chủ Nhật"];
 let timetable=[];
 try { const saved=JSON.parse(localStorage.getItem("scholar-lite-timetable")||"[]"); if(Array.isArray(saved)) timetable=saved; } catch {}
@@ -40,10 +40,15 @@ function applyTheme(theme) {
 }
 const savedTheme = localStorage.getItem(themeStorageKey);
 applyTheme(savedTheme || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+function setTheme(theme, sync = true) {
+  const safeTheme = theme === "dark" ? "dark" : "light";
+  localStorage.setItem(themeStorageKey, safeTheme);
+  applyTheme(safeTheme);
+  if (sync && user && db) saveData();
+}
 $("#themeToggle").addEventListener("click", () => {
   const nextTheme = document.documentElement.getAttribute("data-bs-theme") === "dark" ? "light" : "dark";
-  localStorage.setItem(themeStorageKey, nextTheme);
-  applyTheme(nextTheme);
+  setTheme(nextTheme);
 });
 
 const firebaseConfigured = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_");
@@ -79,8 +84,18 @@ async function loadData(){
     let migrateLocalSchedule=false;
     if(snap.exists()){
       const d=snap.data();
-      tasks=d.tasks||[];
+      tasks=Array.isArray(d.tasks)?d.tasks:[];
       note=d.note||"";
+      quizHistory=Array.isArray(d.quizHistory)?d.quizHistory:[];
+      if(d.theme==="dark"||d.theme==="light") setTheme(d.theme,false);
+      if(d.pomodoroDurations&&typeof d.pomodoroDurations==="object") {
+        for(const key of Object.keys(pomodoroDefaults)) {
+          const value=Number(d.pomodoroDurations[key]);
+          if(Number.isInteger(value)&&value>=1&&value<=180) pomodoroDurations[key]=value;
+        }
+        localStorage.setItem("scholar-lite-pomodoro",JSON.stringify(pomodoroDurations));
+        timerSeconds=pomodoroDurations[timerMode]*60;
+      }
       if(Array.isArray(d.timetable)){
         timetable=d.timetable.filter(item=>item&&typeof item.title==="string"&&Number.isInteger(Number(item.day))&&Number(item.day)>=0&&Number(item.day)<=6&&/^([01]\d|2[0-3]):[0-5]\d$/.test(item.start)&&/^([01]\d|2[0-3]):[0-5]\d$/.test(item.end)&&item.end>item.start)
           .map((item,index)=>({id:String(item.id||("event-"+index)),title:item.title.slice(0,80),day:Number(item.day),start:item.start,end:item.end}));
@@ -124,7 +139,7 @@ async function loadData(){
 async function saveData(){
   if(!user||!db)return;
   try{
-    await setDoc(doc(db,"users",user.uid,"scholarLite","data"),{tasks,note,notes,timetable,updatedAt:new Date().toISOString()},{merge:true});
+    await setDoc(doc(db,"users",user.uid,"scholarLite","data"),{tasks,note,notes,timetable,quizHistory,pomodoroDurations,theme:document.documentElement.getAttribute("data-bs-theme")==="dark"?"dark":"light",updatedAt:new Date().toISOString()},{merge:true});
     localStorage.setItem("scholar-lite-timetable",JSON.stringify(timetable));
     localStorage.setItem("scholar-lite-timetable-owner",user.uid);
     return true;
@@ -232,11 +247,11 @@ function render(){
  }
  if(current==="settings"){
   const dark=document.documentElement.getAttribute("data-bs-theme")==="dark";
-  content.innerHTML='<div class="settings-page"><div class="mb-4"><p class="small text-primary fw-semibold text-uppercase mb-1">Tùy chỉnh</p><h1 class="h2 fw-bold mb-1">Cài đặt</h1><p class="text-secondary mb-0">Quản lý giao diện, hồ sơ và dữ liệu của bạn.</p></div><section class="app-card mb-3"><h2 class="h5 fw-bold mb-3">Giao diện</h2><p class="text-secondary small">Chọn chế độ hiển thị.</p><div class="theme-choice"><button class="btn '+(!dark?"btn-primary":"btn-outline-secondary")+'" id="settingsLight">☀ Sáng</button><button class="btn '+(dark?"btn-primary":"btn-outline-secondary")+'" id="settingsDark">☾ Tối</button></div></section><section class="app-card mb-3"><h2 class="h5 fw-bold mb-3">Chỉnh sửa hồ sơ</h2>'+(user?'<form id="profileForm" class="row g-3"><div class="col-12"><label class="form-label" for="profileName">Username / Tên hiển thị</label><input id="profileName" class="form-control" maxlength="60" value="'+esc(user.displayName||"")+'" placeholder="Tên hiển thị"></div><div class="col-12"><label class="form-label" for="profilePhoto">URL ảnh đại diện</label><input id="profilePhoto" class="form-control" type="url" value="'+esc(user.photoURL||"")+'" placeholder="https://..."><div class="form-text">Dùng đường dẫn ảnh HTTPS công khai.</div></div><div class="col-12"><button class="btn btn-primary" type="submit">Lưu hồ sơ</button></div></form>':'<p class="text-secondary mb-0">Đăng nhập để chỉnh sửa hồ sơ.</p>')+'</section><section class="app-card settings-danger"><h2 class="h5 fw-bold mb-2">Khu vực nguy hiểm</h2><p class="small text-secondary">Các thao tác này không thể hoàn tác.</p><div class="d-flex flex-wrap justify-content-between align-items-center gap-3 py-3 border-top"><div><strong>Xóa dữ liệu Scholar Lite</strong><p class="small text-secondary mb-0">Xóa công việc, ghi chú, thời gian biểu và lịch sử chat.</p></div><button class="btn btn-outline-danger" id="deleteAppData" '+(!user?"disabled":"")+' >Xóa dữ liệu</button></div><div class="d-flex flex-wrap justify-content-between align-items-center gap-3 py-3 border-top"><div><strong>Xóa tài khoản</strong><p class="small text-secondary mb-0">Xóa dữ liệu Scholar Lite và tài khoản Firebase.</p></div><button class="btn btn-danger" id="deleteAccount" '+(!user?"disabled":"")+' >Xóa tài khoản</button></div></section></div>';
+  content.innerHTML='<div class="settings-page"><div class="mb-4"><p class="small text-primary fw-semibold text-uppercase mb-1">Tùy chỉnh</p><h1 class="h2 fw-bold mb-1">Cài đặt</h1><p class="text-secondary mb-0">Quản lý giao diện, hồ sơ và dữ liệu của bạn.</p></div><section class="app-card mb-3"><h2 class="h5 fw-bold mb-3">Giao diện</h2><p class="text-secondary small">Chọn chế độ hiển thị.</p><div class="theme-choice"><button class="btn '+(!dark?"btn-primary":"btn-outline-secondary")+'" id="settingsLight">☀ Sáng</button><button class="btn '+(dark?"btn-primary":"btn-outline-secondary")+'" id="settingsDark">☾ Tối</button></div></section><section class="app-card mb-3"><h2 class="h5 fw-bold mb-3">Chỉnh sửa hồ sơ</h2>'+(user?'<form id="profileForm" class="row g-3"><div class="col-12"><label class="form-label" for="profileName">Username / Tên hiển thị</label><input id="profileName" class="form-control" maxlength="60" value="'+esc(user.displayName||"")+'" placeholder="Tên hiển thị"></div><div class="col-12"><label class="form-label" for="profilePhoto">URL ảnh đại diện</label><input id="profilePhoto" class="form-control" type="url" value="'+esc(user.photoURL||"")+'" placeholder="https://..."><div class="form-text">Dùng đường dẫn ảnh HTTPS công khai.</div></div><div class="col-12"><button class="btn btn-primary" type="submit">Lưu hồ sơ</button></div></form>':'<p class="text-secondary mb-0">Đăng nhập để chỉnh sửa hồ sơ.</p>')+'</section><section class="app-card settings-danger"><h2 class="h5 fw-bold mb-2">Khu vực nguy hiểm</h2><p class="small text-secondary">Các thao tác này không thể hoàn tác.</p><div class="d-flex flex-wrap justify-content-between align-items-center gap-3 py-3 border-top"><div><strong>Xóa dữ liệu Scholar Lite</strong><p class="small text-secondary mb-0">Xóa công việc, ghi chú, thời gian biểu, lịch sử chat, quiz và thiết lập.</p></div><button class="btn btn-outline-danger" id="deleteAppData" '+(!user?"disabled":"")+' >Xóa dữ liệu</button></div><div class="d-flex flex-wrap justify-content-between align-items-center gap-3 py-3 border-top"><div><strong>Xóa tài khoản</strong><p class="small text-secondary mb-0">Xóa dữ liệu Scholar Lite và tài khoản Firebase.</p></div><button class="btn btn-danger" id="deleteAccount" '+(!user?"disabled":"")+' >Xóa tài khoản</button></div></section></div>';
  }
  if(current==="home") content.innerHTML=`<section class="hero mb-4"><p class="text-primary fw-semibold">KHÔNG GIAN HỌC TẬP CỦA BẠN</p><h1 class="display-5 fw-bold">Học tập gọn nhẹ hơn.</h1><p class="lead text-secondary">Hỏi bài, tạo trắc nghiệm, quản lý công việc, tập trung và ghi chú trong một nơi.</p><button class="btn btn-primary me-2" data-page="assistant">Bắt đầu học</button><button class="btn btn-outline-primary" data-page="todo">Xem To-do</button></section><div class="app-card live-clock-card mb-4"><div class="row align-items-center g-3"><div class="col-md-7"><div class="small text-secondary text-uppercase fw-semibold">Ngày và giờ hiện tại</div><div class="live-clock-time" id="homeClock">--:--:--</div><div class="text-secondary" id="homeDate">Đang tải ngày...</div></div><div class="col-md-5 text-md-end"><div class="small text-secondary mb-2">Lịch học của bạn</div><button class="btn btn-outline-primary" data-page="schedule">Mở thời gian biểu →</button></div></div></div><div class="row g-3">${["assistant","quiz","todo","pomodoro","note","schedule"].map(p=>`<div class="col-md-6 col-lg-4"><div class="app-card feature-card"><h5>${pages[p]}</h5><p class="text-secondary">Mở công cụ ${pages[p].toLowerCase()}.</p><button class="btn btn-sm btn-outline-primary" data-page="${p}">Mở công cụ</button></div></div>`).join("")}</div>`;
  if(current==="assistant") content.innerHTML=`<h1 class="h3 mb-3">Trợ lý học tập</h1><div class="row g-3"><div class="col-lg-4"><div class="app-card chat-history-panel"><div class="d-flex justify-content-between align-items-center gap-2 mb-3"><h2 class="h6 mb-0">Lịch sử chat</h2><button class="btn btn-sm btn-primary" id="newChat">＋ Chat mới</button></div><div id="chatHistoryList" class="chat-history-list"></div>${user?"":'<p class="small text-secondary mt-3 mb-0">Đăng nhập để đồng bộ và lưu lịch sử chat trên các thiết bị.</p>'}</div></div><div class="col-lg-8"><div class="app-card"><div id="chatLog" class="chat-log mb-3">${chat.map(m=>`<div class="chat-message ${m.role}"><strong>${m.role==="user"?"Bạn":"Gemini"}</strong><div class="markdown-body">${renderMarkdown(m.text)}</div></div>`).join("")}</div><textarea id="prompt" class="form-control mb-3" rows="4" placeholder="Nhập câu hỏi hoặc nội dung bài học..."></textarea><button class="btn btn-primary" id="askBtn">Gửi câu hỏi</button> <button class="btn btn-outline-danger" id="deleteChat">Xóa hội thoại</button><p class="small text-muted mt-3">Phản hồi được hiển thị dần khi Gemini tạo nội dung.</p></div></div></div>`;
- if(current==="quiz") content.innerHTML=`<h1 class="h3 mb-3">Tạo câu hỏi</h1><div class="app-card mb-3"><div class="row g-3"><div class="col-md-6"><label class="form-label">Môn học *</label><input id="subject" class="form-control" placeholder="Toán, Vật lý, Tiếng Anh..."></div><div class="col-md-6"><label class="form-label">Chủ đề</label><input id="topic" class="form-control" placeholder="Hàm số, Dao động..."></div><div class="col-md-6"><label class="form-label">Số câu</label><select id="count" class="form-select"><option>5</option><option>10</option><option>15</option></select></div><div class="col-md-6"><label class="form-label">Độ khó</label><select id="difficulty" class="form-select"><option>Dễ</option><option selected>Trung bình</option><option>Khó</option></select></div></div><button class="btn btn-primary mt-3" id="generate">Tạo quiz</button><div id="quizError" class="text-danger small mt-2"></div></div><div id="quizArea"></div>`;
+ if(current==="quiz") content.innerHTML=`<h1 class="h3 mb-3">Tạo câu hỏi</h1><div class="app-card mb-3"><div class="row g-3"><div class="col-md-6"><label class="form-label">Môn học *</label><input id="subject" class="form-control" placeholder="Toán, Vật lý, Tiếng Anh..."></div><div class="col-md-6"><label class="form-label">Chủ đề</label><input id="topic" class="form-control" placeholder="Hàm số, Dao động..."></div><div class="col-md-6"><label class="form-label">Số câu</label><select id="count" class="form-select"><option>5</option><option>10</option><option>15</option></select></div><div class="col-md-6"><label class="form-label">Độ khó</label><select id="difficulty" class="form-select"><option>Dễ</option><option selected>Trung bình</option><option>Khó</option></select></div></div><button class="btn btn-primary mt-3" id="generate">Tạo quiz</button><div id="quizError" class="text-danger small mt-2"></div></div><div id="quizArea"></div><section class="app-card mt-3"><div class="d-flex justify-content-between align-items-center mb-2"><h2 class="h5 mb-0">Lịch sử bộ câu hỏi</h2><span class="small text-secondary">${quizHistory.length}/30</span></div><div id="quizHistoryList"></div></section>`;
  if(current==="todo") renderTodoPage();
  if(current==="pomodoro") content.innerHTML=`<h1 class="h3 mb-3">Pomodoro</h1>
    <div class="row g-3">
@@ -311,10 +326,10 @@ function render(){
    </div>`;
  }
  if(current==="settings"){
-  $("#settingsLight").onclick=()=>{localStorage.setItem(themeStorageKey,"light");applyTheme("light");render();};
-  $("#settingsDark").onclick=()=>{localStorage.setItem(themeStorageKey,"dark");applyTheme("dark");render();};
+  $("#settingsLight").onclick=()=>{setTheme("light");render();};
+  $("#settingsDark").onclick=()=>{setTheme("dark");render();};
   $("#profileForm")?.addEventListener("submit",async e=>{e.preventDefault();if(!user)return;const displayName=$("#profileName").value.trim().slice(0,60),photoURL=$("#profilePhoto").value.trim();if(photoURL&&!photoURL.startsWith("https://")){toast("Ảnh đại diện phải dùng đường dẫn HTTPS.");return;}try{await updateProfile(user,{displayName,photoURL:photoURL||null});updateAuth();toast("Đã cập nhật hồ sơ.");render();}catch(error){toast("Không thể cập nhật hồ sơ: "+error.message);}});
-  $("#deleteAppData")?.addEventListener("click",async()=>{if(!user||!db)return;if(!confirm("Xóa toàn bộ công việc, ghi chú, thời gian biểu và lịch sử chat của tài khoản này? Thao tác không thể hoàn tác."))return;try{const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));tasks=[];note="";notes=[];activeNoteId=null;timetable=[];chat=[];chatThreads=[];activeChatId=null;["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));render();toast("Đã xóa dữ liệu Scholar Lite.");}catch(error){toast("Không thể xóa hết dữ liệu: "+error.message);}});
+  $("#deleteAppData")?.addEventListener("click",async()=>{if(!user||!db)return;if(!confirm("Xóa toàn bộ công việc, ghi chú, thời gian biểu, lịch sử chat, quiz và thiết lập của tài khoản này? Thao tác không thể hoàn tác."))return;try{const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));tasks=[];note="";notes=[];quizHistory=[];pomodoroDurations={...pomodoroDefaults};activeNoteId=null;timetable=[];chat=[];chatThreads=[];activeChatId=null;["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));render();toast("Đã xóa dữ liệu Scholar Lite.");}catch(error){toast("Không thể xóa hết dữ liệu: "+error.message);}});
   $("#deleteAccount")?.addEventListener("click",async()=>{if(!user||!auth||!db)return;if(!confirm("Bạn chắc chắn muốn xóa vĩnh viễn tài khoản Firebase cùng toàn bộ dữ liệu Scholar Lite?"))return;try{const providers=(user.providerData||[]).map(p=>p.providerId);if(providers.includes("password")){const password=prompt("Nhập mật khẩu hiện tại để xác thực lại:");if(password===null)return;if(!password){toast("Bạn chưa nhập mật khẩu.");return;}await reauthenticateWithCredential(user,EmailAuthProvider.credential(user.email,password));}else if(providers.includes("google.com")){await reauthenticateWithPopup(user,new GoogleAuthProvider());}else{toast("Nhà cung cấp đăng nhập này chưa hỗ trợ xác thực lại tự động.");return;}const chats=await getDocs(chatCollectionRef());await Promise.all(chats.docs.map(item=>deleteDoc(item.ref)));await deleteDoc(doc(db,"users",user.uid,"scholarLite","data"));await deleteUser(user);["scholar-lite-timetable","scholar-lite-timetable-owner"].forEach(key=>localStorage.removeItem(key));tasks=[];note="";notes=[];timetable=[];chat=[];chatThreads=[];activeChatId=null;current="home";render();toast("Tài khoản đã được xóa.");}catch(error){console.warn(error);toast(error.code==="auth/requires-recent-login"?"Cần đăng nhập lại rồi thử xóa tài khoản.":"Không thể xóa tài khoản: "+error.message);}});
  }
  if(current==="assistant"){
@@ -323,7 +338,7 @@ function render(){
    $("#askBtn").onclick=askGemini; $("#prompt").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();askGemini();}};
    $("#deleteChat").onclick=deleteCurrentChat;
  }
- if(current==="quiz") $("#generate").onclick=generateQuiz;
+ if(current==="quiz") { $("#generate").onclick=generateQuiz; renderQuizHistory(); }
  if(current==="todo") bindTodoPage();
  if(current==="note") {
    $("#addNote").onclick=()=>createNote();
@@ -388,11 +403,12 @@ function render(){
      }
      pomodoroDurations=next;
      localStorage.setItem("scholar-lite-pomodoro",JSON.stringify(pomodoroDurations));
+     await saveData();
      clearInterval(timerId);timerId=null;
      timerSeconds=pomodoroDurations[timerMode]*60;
      $("#timerDisplay").textContent=formatTime(timerSeconds);
      $("#timerStart").textContent="Bắt đầu";
-     toast("Đã lưu thiết lập Pomodoro.");
+     toast(user?"Đã lưu thiết lập Pomodoro và đồng bộ Firebase.":"Đã lưu thiết lập Pomodoro trên thiết bị này.");
    };
  }
  if(current==="quiz"&&quiz) renderQuiz();
@@ -558,8 +574,16 @@ async function generateQuiz(){
   const raw=await callGemini(prompt,"Tạo câu hỏi ngắn, chính xác. Chỉ trả JSON hợp lệ, không markdown.",Math.min(2800,300+count*165));
   const clean=raw.replace(/^```(?:json)?\s*/i,"").replace(/\s*```$/,"").trim();quiz=JSON.parse(clean);if(!Array.isArray(quiz.questions)||quiz.questions.length!==count)throw Error("Số câu trả về không đúng yêu cầu.");
   quiz.questions.forEach((q,i)=>{if(typeof q.question!=="string"||!Array.isArray(q.options)||q.options.length!==4||!Number.isInteger(q.answer)||q.answer<0||q.answer>3)throw Error("Câu "+(i+1)+" không hợp lệ.");});
-  answers={};submitted=false;renderQuiz();
+  const historyItem={id:globalThis.crypto?.randomUUID?.()||("quiz-"+Date.now()),title:quiz.title||subject,subject,topic,difficulty,createdAt:new Date().toISOString(),quiz};
+  quizHistory.unshift(historyItem);quizHistory=quizHistory.slice(0,30);
+  await saveData();
+  answers={};submitted=false;renderQuiz();renderQuizHistory();
  }catch(e){err.textContent=e.message;}finally{btn.disabled=false;btn.textContent="Tạo quiz";}
+}
+function renderQuizHistory(){
+ const list=$("#quizHistoryList");if(!list)return;
+ list.innerHTML=quizHistory.length?quizHistory.map(item=>`<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 border-top py-2"><div class="min-w-0"><strong class="d-block">${esc(item.title||item.subject||"Bộ câu hỏi")}</strong><small class="text-secondary">${esc(item.subject||"")} · ${esc(item.topic||"Kiến thức tổng hợp")} · ${esc(item.createdAt?new Date(item.createdAt).toLocaleString("vi-VN"):"")}</small></div><button class="btn btn-sm btn-outline-primary" data-load-quiz="${esc(item.id)}">Mở</button></div>`).join(""):'<p class="small text-secondary mb-0">Chưa có bộ câu hỏi đã lưu.</p>';
+ list.querySelectorAll("[data-load-quiz]").forEach(button=>button.onclick=()=>{const item=quizHistory.find(entry=>entry.id===button.dataset.loadQuiz);if(!item?.quiz)return;quiz=item.quiz;answers={};submitted=false;renderQuiz();window.scrollTo({top:0,behavior:"smooth"});});
 }
 function renderQuiz(){
  const area=$("#quizArea");if(!area||!quiz)return;
